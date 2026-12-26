@@ -1,0 +1,144 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌, ◌≤◌
+from Probability.Finite use Linear, Sum, Total, bind_linear, map_linear, unit, unit_linear
+from Probability.Uniform use word_linear, words, words_const
+from native.Nat use mul-suc, mul_assoc, mul_comm
+from std.Bool use Bool, cond, false, true
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- The exact expectation of h is sum h divided by d. Keeping d in the
+-- type makes every row of a bind use the same denominator.
+pub record Dist (A : Type 0) (d : ℕ) : Type 0 where
+  pub sum : Sum A
+  pub linear : Linear sum
+  pub total : Total sum d
+  pub positive : 0 < d
+
+abbrev pub point : {A : Type 0} → A → Dist A 1
+point x = record {
+    sum = unit x;
+    linear = unit_linear x;
+    total = λ c. omega;
+    positive = omega;
+  }
+
+-- Uniform on 0 through d - 1.
+abbrev pub uniform : (d : ℕ) → 0 < d → Dist ℕ d
+uniform d pos = record {
+    sum = words d;
+    linear = word_linear d;
+    total = λ c. words_const d c ∙ mul_comm d c;
+    positive = pos;
+  }
+
+-- Integer weights for true and false. Either outcome may have weight zero.
+abbrev pub coin : (heads tails : ℕ) → 0 < heads + tails → Dist Bool (heads + tails)
+coin heads tails pos = record {
+    sum = λ f. f true * heads + f false * tails;
+    linear = ((λ f g eq. rw (eq true, eq false) refl),
+              (λ f g. omega), (λ c f. omega));
+    total = λ c. omega;
+    positive = pos;
+  }
+
+abbrev pub map : {A B : Type 0} {d : ℕ} → (A → B) → Dist A d → Dist B d
+map f p = record {
+    sum = λ h. p.sum (λ x. h (f x));
+    linear = map_linear f p.sum p.linear;
+    total = p.total;
+    positive = p.positive;
+  }
+
+-- A zero denominator for every row would force all constant scores on
+-- the input to agree, contradicting the input's positive mass.
+pub bind_positive : {A B : Type 0} {u : ℕ} (v : ℕ) (p : Dist A u)
+    → (A → Dist B v) → 0 < u * v
+bind_positive zero p k =
+    let e = p.linear.0 (λ _. 0) (λ _. 1) (λ x. absurd (omega (k x).positive)) in
+    absurd (omega (e, p.total 0, p.total 1, p.positive))
+bind_positive {u = u} (suc v) p k = rw (mul-suc u v) (omega p.positive)
+
+abbrev pub bind : {A B : Type 0} {u v : ℕ}
+    → Dist A u → (A → Dist B v) → Dist B (u * v)
+bind {u = u} {v = v} p k = record {
+    sum = λ h. p.sum (λ x. (k x).sum h);
+    linear = bind_linear p.sum (λ x. (k x).sum) p.linear (λ x. (k x).linear);
+    total = λ c.
+      p.linear.0 (λ x. (k x).sum (λ _. c)) (λ _. c * v) (λ x. (k x).total c)
+      ∙ p.total (c * v) ∙ mul_assoc c v u ∙ ap (λ z. c * z) (mul_comm v u);
+    positive = bind_positive v p k;
+  }
+
+abbrev pub product : {A B : Type 0} {u v : ℕ} → Dist A u → Dist B v → Dist (A × B) (u * v)
+product p q = bind p (λ x. map (λ y. (x, y)) q)
+
+-- Composition laws compare scores directly, avoiding transport across
+-- different parenthesizations of the denominator.
+pub map_comp : {A B C : Type 0} {d : ℕ} (p : Dist A d) (f : A → B) (g : B → C)
+    (h : C → ℕ) → (map g (map f p)).sum h ≡ (map (λ x. g (f x)) p).sum h
+map_comp p f g h = refl
+
+pub point_bind : {A B : Type 0} {d : ℕ} (x : A) (k : A → Dist B d)
+    (h : B → ℕ) → (bind (point x) k).sum h ≡ (k x).sum h
+point_bind x k h = refl
+
+pub bind_point : {A : Type 0} {d : ℕ} (p : Dist A d) (h : A → ℕ)
+    → (bind p (λ x. point x)).sum h ≡ p.sum h
+bind_point p h = refl
+
+pub bind_assoc : {A B C : Type 0} {u v w : ℕ} (p : Dist A u)
+    (k : A → Dist B v) (l : B → Dist C w) (h : C → ℕ)
+    → (bind (bind p k) l).sum h ≡ (bind p (λ x. bind (k x) l)).sum h
+bind_assoc p k l h = refl
+
+pub product_score : {A B : Type 0} {u v : ℕ} (p : Dist A u) (q : Dist B v)
+    (f : A → ℕ) (g : B → ℕ)
+    → (product p q).sum (λ z. f z.0 * g z.1) ≡ p.sum f * q.sum g
+product_score p q f g =
+    p.linear.0 (λ x. q.sum (λ y. f x * g y)) (λ x. q.sum g * f x)
+      (λ x. q.linear.2 (f x) g ∙ mul_comm (f x) (q.sum g))
+    ∙ p.linear.2 (q.sum g) f ∙ mul_comm (q.sum g) (p.sum f)
+
+-- Reweighting includes arbitrary natural likelihoods as well as events.
+abbrev pub reweight : {A : Type 0} {d : ℕ} (p : Dist A d) (w : A → ℕ)
+    → 0 < p.sum w → Dist A (p.sum w)
+reweight p w pos = record {
+    sum = λ f. p.sum (λ x. f x * w x);
+    linear = (
+      (λ f g eq. p.linear.0 (λ x. f x * w x) (λ x. g x * w x)
+        (λ x. ap (λ n. n * w x) (eq x))),
+      (λ f g. p.linear.0 (λ x. (f x + g x) * w x) (λ x. f x * w x + g x * w x)
+        (λ x. omega) ∙ p.linear.1 (λ x. f x * w x) (λ x. g x * w x)),
+      (λ c f. p.linear.0 (λ x. c * f x * w x) (λ x. c * (f x * w x))
+        (λ x. mul_assoc c (f x) (w x)) ∙ p.linear.2 c (λ x. f x * w x)));
+    total = λ c. p.linear.2 c w;
+    positive = pos;
+  }
+
+abbrev pub indicator : {A : Type 0} → (A → Bool) → A → ℕ
+indicator event x = cond (event x) 1 0
+
+abbrev pub count : {A : Type 0} {d : ℕ} → Dist A d → (A → Bool) → ℕ
+count p event = p.sum (indicator event)
+
+pub count_complement : {A : Type 0} {d : ℕ} (p : Dist A d) (event : A → Bool)
+    → count p event + count p (λ x. cond (event x) false true) ≡ d
+count_complement p event =
+    let f = indicator event in
+    let g = indicator (λ x. cond (event x) false true) in
+    sym (p.linear.1 f g) ∙ p.linear.0 (λ x. f x + g x) (λ _. 1) (λ x. grind_qf)
+    ∙ p.total 1 ∙ (omega)
+
+pub count_le : {A : Type 0} {d : ℕ} (p : Dist A d) (event : A → Bool)
+    → count p event ≤ d
+count_le p event = omega (count_complement p event)
+
+abbrev pub condition : {A : Type 0} {d : ℕ} (p : Dist A d) (event : A → Bool)
+    → 0 < count p event → Dist A (count p event)
+condition p event = reweight p (indicator event)
+
+pub count_condition : {A : Type 0} {d : ℕ} (p : Dist A d) (event test : A → Bool)
+    (pos : 0 < count p event)
+    → count (condition p event pos) test ≡ count p (λ x. cond (event x) (test x) false)
+count_condition p event test pos =
+    p.linear.0 (λ x. indicator test x * indicator event x)
+      (indicator (λ x. cond (event x) (test x) false)) (λ x. grind_qf)

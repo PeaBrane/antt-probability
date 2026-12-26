@@ -1,0 +1,67 @@
+from Prim.Native.Nat use ℕ, ◌*◌
+from Probability.Finite use Ext, Scale, Sum
+from native.Nat use mul_assoc, mul_comm
+from std.List use List, [], ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- A step consists of a common draw count and an integer transition matrix.
+-- The state predicate restricts identities to configurations of the right shape.
+abbrev pub Step : Type 0 → Type 0
+Step A = ℕ × (A → A → ℕ)
+
+abbrev pub Balanced : {A : Type 0} → (A → Type 0) → Sum A → (A → ℕ) → Step A → Type 0
+Balanced good total w t =
+    ((x : _) → good x → total (t.1 x) ≡ t.0)
+    × ((x y : _) → good x → good y → w x * t.1 x y ≡ w y * t.1 y x)
+
+abbrev pub push : {A : Type 0} → Sum A → Step A → (A → ℕ) → A → ℕ
+push total t f y = total (λ x. f x * t.1 x y)
+
+abbrev pub Stationary : {A : Type 0} → (A → Type 0) → Sum A → (A → ℕ) → Step A → Type 0
+Stationary good total w t = (y : _) → good y → push total t w y ≡ t.0 * w y
+
+pub reversible : {A : Type 0} (good : A → Type 0) (total : Sum A) (w : A → ℕ) (t : Step A)
+    → Ext good total → Scale total → Balanced good total w t → Stationary good total w t
+reversible good total w t ext scale ok y hy =
+    ext (λ x. w x * t.1 x y) (λ x. w y * t.1 y x) (λ x hx. ok.1 x y hx hy)
+    ∙ scale (w y) (t.1 y)
+    ∙ ap (λ d. w y * d) (ok.0 y hy)
+    ∙ mul_comm (w y) t.0
+
+abbrev pub stable : {A : Type 0} → (A → Type 0) → Sum A → (A → ℕ) → List (Step A) → Type 0
+stable good total w [] = Unit
+stable good total w (t ∷ ts) = Stationary good total w t × stable good total w ts
+
+abbrev pub volume : {A : Type 0} → List (Step A) → ℕ
+volume [] = 1
+volume (t ∷ ts) = t.0 * volume ts
+
+-- Evolve an arbitrary input mass through the schedule in execution order.
+abbrev pub evolve : {A : Type 0} → Sum A → List (Step A) → (A → ℕ) → A → ℕ
+evolve total [] f = f
+evolve total (t ∷ ts) f = evolve total ts (push total t f)
+
+pub carry : {A : Type 0} (good : A → Type 0) (total : Sum A) (w : A → ℕ)
+    (ts : List (Step A)) (c : ℕ) (f : A → ℕ)
+    → Ext good total → Scale total → stable good total w ts
+    → ((x : A) → good x → f x ≡ c * w x)
+    → (y : A) → good y → evolve total ts f y ≡ c * volume ts * w y
+carry good total w [] c f ext scale ok start y hy = omega (start y hy)
+carry good total w (t ∷ ts) c f ext scale ok start y hy =
+    let next : (z : _) → good z → push total t f z ≡ c * t.0 * w z =
+          λ z hz.
+            ext (λ x. f x * t.1 x z) (λ x. c * (w x * t.1 x z))
+              (λ x hx. rw (start x hx, mul_assoc) refl)
+            ∙ scale c (λ x. w x * t.1 x z)
+            ∙ ap (λ v. c * v) (ok.0 z hz)
+            ∙ (rw mul_assoc refl) in
+    carry good total w ts (c * t.0) (push total t f) ext scale ok.1 next y hy
+    ∙ ap (λ v. v * w y) (mul_assoc c t.0 (volume ts))
+
+-- The entire sweep can have nonzero probability currents.
+pub stationary_cycle : {A : Type 0} (good : A → Type 0) (total : Sum A) (w : A → ℕ)
+    (ts : List (Step A))
+    → Ext good total → Scale total → stable good total w ts
+    → (y : A) → good y → evolve total ts w y ≡ volume ts * w y
+stationary_cycle good total w ts ext scale ok y hy =
+    carry good total w ts 1 w ext scale ok (λ x hx. omega) y hy ∙ (omega)

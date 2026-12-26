@@ -1,0 +1,56 @@
+use Prim.Native.Nat as N
+from Probability.Distribution use Dist, count, count_complement, count_le
+from Probability.Finite use Sum
+from Probability.Markov use Balanced, Step
+from mathlib.Algebra.Arithmetic.NatCast use ℕ↑
+from mathlib.Algebra.Arithmetic.Rat use ℚ
+from mathlib.Algebra.Field.Basic use add-div
+from mathlib.Algebra.Group.Basic use div-mul-div_comm
+from mathlib.Algebra.GroupWithZero.Units.Basic use div_self
+from mathlib.Algebra.Order.GroupWithZero.Basic use div-le-one_of_le₀, div_nonneg
+from mathlib.Data.Nat.Cast.Order.Basic.Nat use cast-pos', cast_nonneg', mono_cast-gcongr
+from mathlib.Instances.Data use all_data
+from mathlib.Order.Defs.PartialOrder use ne_of_gt
+from mathlib.Prelude.Base use Bool, ap, false, sym, true, ℕ, 𝟘, 𝟙, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌∙◌, ◌≡◌, ◌≤◌
+from mathlib.Solve.Omega.Arith use le_in, lt_in
+from native.Rat use nat, nat-add, nat-mul
+from std.Bool use cond
+
+-- Cast before division so every event keeps its exact rational mass.
+abbrev pub ratio : (n d : ℕ) → N.◌<◌ 0 d → ℚ
+ratio n d _ = ℕ↑ {R = ℚ} n / ℕ↑ d
+
+abbrev pub probability : {A : Type 0} {d : ℕ} → Dist A d → (A → Bool) → ℚ
+probability {d = d} p event = ratio (count p event) d p.positive
+
+pub probability_bounds : {A : Type 0} {d : ℕ} (p : Dist A d) (event : A → Bool)
+    → (𝟘 ≤ probability p event) × (probability p event ≤ 𝟙)
+probability_bounds {d = d} p event =
+    let hd = cast_nonneg' {α = ℚ} d in
+    (div_nonneg (cast_nonneg' {α = ℚ} (count p event)) hd,
+      div-le-one_of_le₀ (mono_cast-gcongr {α = ℚ} (le_in (count_le p event))) hd)
+
+pub probability_complement : {A : Type 0} {d : ℕ} (p : Dist A d) (event : A → Bool)
+    → probability p event + probability p (λ x. cond (event x) false true) ≡ 𝟙
+probability_complement {d = d} p event =
+    let u = count p event in
+    let v = count p (λ x. cond (event x) false true) in
+    let hd : 𝟘 < ℕ↑ {R = ℚ} d = (cast-pos' {α = ℚ} {n = d}).1 (lt_in p.positive) in
+    -- count_complement uses native addition. Mathlib's ℚ shares the native cast.
+    sym (add-div (ℕ↑ {R = ℚ} u) (ℕ↑ v) (ℕ↑ d))
+    ∙ ap (λ x. x / ℕ↑ {R = ℚ} d) (sym (nat-add u v) ∙ ap nat (count_complement p event))
+    ∙ div_self (ne_of_gt hd)
+
+-- Normalize the state weights by their total and each row by its common draw count.
+pub detailed_balance : {A : Type 0} (good : A → Type 0) (total : Sum A)
+    (w : A → ℕ) (t : Step A) (hw : N.◌<◌ 0 (total w)) (ht : N.◌<◌ 0 t.0)
+    → Balanced good total w t → (x y : A) → good x → good y
+    → ratio (w x) (total w) hw * ratio (t.1 x y) t.0 ht
+      ≡ ratio (w y) (total w) hw * ratio (t.1 y x) t.0 ht
+detailed_balance good total w t hw ht ok x y hx hy =
+    let z = nat (total w) in
+    let d = nat t.0 in
+    div-mul-div_comm (nat (w x)) z (nat (t.1 x y)) d
+    ∙ ap (λ n. n / (z * d))
+        (sym (nat-mul (w x) (t.1 x y)) ∙ ap nat (ok.1 x y hx hy) ∙ nat-mul (w y) (t.1 y x))
+    ∙ sym (div-mul-div_comm (nat (w y)) z (nat (t.1 y x)) d)

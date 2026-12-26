@@ -1,0 +1,108 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌<◌
+from Probability.Finite use Linear, Scale, bind_linear, map, map_linear, unit_linear
+from native.List use get_or, length
+from native.Nat use add-suc, add-zero, mul-add, mul-suc, mul_assoc, mul_comm
+from std.List use List, [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub power : ℕ → ℕ → ℕ
+power b zero = 1
+power b (suc n) = power b n * b
+
+pub power_add : (m u k : ℕ) → power m (u + k) ≡ power m u * power m k
+power_add m u zero = rw (add-zero u) omega
+power_add m u (suc k) = rw (add-suc u k, power_add m u k, mul_assoc) refl
+
+pub power_positive : (m n : ℕ) → 0 < m → 0 < power m n
+power_positive m zero h = omega
+power_positive zero (suc n) h = absurd omega
+power_positive (suc m) (suc n) h =
+    rw (mul-suc (power (suc m) n) m) (omega (power_positive (suc m) n h))
+
+-- Sum over every word in [0,d) and every length-n assignment, respectively.
+abbrev pub words : ℕ → (ℕ → ℕ) → ℕ
+words zero f = 0
+words (suc d) f = words d f + f d
+
+abbrev pub Tape : Type 0
+Tape = List ℕ
+
+abbrev pub tapes : ℕ → ℕ → (Tape → ℕ) → ℕ
+tapes d zero f = f []
+tapes d (suc n) f = words d (λ x. tapes d n (λ xs. f (x ∷ xs)))
+
+pub wordExt : (d : ℕ) (f g : ℕ → ℕ)
+    → ((x : ℕ) → x < d → f x ≡ g x)
+    → words d f ≡ words d g
+wordExt zero f g h = refl
+wordExt (suc d) f g h = rw (wordExt d f g (λ x hx. h x omega), h d omega) refl
+
+abbrev pub inRange : ℕ → Tape → Type 0
+inRange d [] = zero ≡ zero
+inRange d (x ∷ xs) = (x < d) × inRange d xs
+
+pub entryBound : (d : ℕ) (xs : Tape) → inRange d xs
+    → (i : ℕ) → i < length xs → get_or xs i 0 < d
+entryBound d [] ok i hi = absurd omega
+entryBound d (x ∷ xs) ok zero hi = ok.0
+entryBound d (x ∷ xs) ok (suc i) hi = entryBound d xs ok.1 i omega
+
+pub tapeExt : (d m : ℕ) (f g : Tape → ℕ)
+    → ((xs : Tape) → length xs ≡ m → inRange d xs → f xs ≡ g xs)
+    → tapes d m f ≡ tapes d m g
+tapeExt d zero f g h = h [] refl refl
+tapeExt d (suc m) f g h =
+    wordExt d (λ x. tapes d m (λ xs. f (x ∷ xs))) (λ x. tapes d m (λ xs. g (x ∷ xs)))
+      (λ x hx. tapeExt d m (λ xs. f (x ∷ xs)) (λ xs. g (x ∷ xs))
+        (λ xs len ok. h (x ∷ xs) omega (hx, ok)))
+
+-- Split off the last draw when the client indexes tapes in ascending order.
+pub tapeLast : (d m : ℕ) (f : Tape → ℕ)
+    → tapes d (suc m) f ≡ tapes d m (λ xs. words d (λ x. f (xs ++ [ x ])))
+tapeLast d zero f = refl
+tapeLast d (suc m) f =
+    wordExt d
+      (λ y. tapes d (suc m) (λ xs. f (y ∷ xs)))
+      (λ y. tapes d m (λ xs. words d (λ x. f (y ∷ (xs ++ [ x ])))))
+      (λ y hy. tapeLast d m (λ xs. f (y ∷ xs)))
+
+pub words_congr : (d : ℕ) (f g : ℕ → ℕ)
+    → ((x : ℕ) → f x ≡ g x) → words d f ≡ words d g
+words_congr d f g h = wordExt d f g (λ x hx. h x)
+
+pub words_const : (d a : ℕ) → words d (λ x. a) ≡ d * a
+words_const zero a = omega
+words_const (suc d) a = omega (words_const d a)
+
+pub words_add : (d : ℕ) (f g : ℕ → ℕ)
+    → words d (λ x. f x + g x) ≡ words d f + words d g
+words_add zero f g = refl
+words_add (suc d) f g = omega (words_add d f g)
+
+pub words_comm : (d e : ℕ) (f : ℕ → ℕ → ℕ)
+    → words d (λ x. words e (f x)) ≡ words e (λ y. words d (λ x. f x y))
+words_comm zero e f = sym (words_const e 0 ∙ (let h : e * 0 ≡ 0 = omega in h))
+words_comm (suc d) e f =
+    ap (λ a. a + words e (f d)) (words_comm d e f)
+    ∙ sym (words_add e (λ y. words d (λ x. f x y)) (f d))
+
+draw_constant : (b z : ℕ) → words b (λ _. z) ≡ z * b
+draw_constant b z = words_const b z ∙ mul_comm b z
+
+pub tape_constant : (b n z : ℕ) → tapes b n (λ _. z) ≡ z * power b n
+tape_constant b zero z = omega
+tape_constant b (suc n) z =
+    rw (draw_constant b, tape_constant b n z, mul_assoc) refl
+
+pub word_linear : (d : ℕ) → Linear (words d)
+word_linear d = (words_congr d, words_add d, scale_words d)
+  where
+    scale_words : (n : ℕ) → Scale (words n)
+    scale_words zero c f = omega
+    scale_words (suc n) c f = rw (mul-add c, scale_words n c f) refl
+
+pub tape_linear : (d n : ℕ) → Linear (tapes d n)
+tape_linear d zero = unit_linear []
+tape_linear d (suc n) =
+    bind_linear (words d) (λ x. map (λ xs. x ∷ xs) (tapes d n))
+      (word_linear d) (λ x. map_linear (λ xs. x ∷ xs) (tapes d n) (tape_linear d n))

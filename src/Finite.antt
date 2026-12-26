@@ -1,0 +1,172 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from native.Nat use mul_assoc, mul_comm
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+-- Unnormalized finite expectations. The score may be an indicator, a
+-- multiplicity, or the number of continuations after observing an outcome.
+abbrev pub Sum : Type 0 → Type 0
+Sum A = (A → ℕ) → ℕ
+
+abbrev pub Ext : {A : Type 0} → (A → Type 0) → Sum A → Type 0
+Ext good total = (f g : _ → ℕ) → ((x : _) → good x → f x ≡ g x) → total f ≡ total g
+
+abbrev pub Congr : {A : Type 0} → Sum A → Type 0
+Congr total = (f g : _ → ℕ) → ((x : _) → f x ≡ g x) → total f ≡ total g
+
+abbrev pub Add : {A : Type 0} → Sum A → Type 0
+Add total = (f g : _ → ℕ) → total (λ x. f x + g x) ≡ total f + total g
+
+abbrev pub Scale : {A : Type 0} → Sum A → Type 0
+Scale total = (c : ℕ) (f : _ → ℕ) → total (λ x. c * f x) ≡ c * total f
+
+abbrev pub Linear : {A : Type 0} → Sum A → Type 0
+Linear s = Congr s × Add s × Scale s
+
+abbrev pub unit : {A : Type 0} → A → Sum A
+unit x f = f x
+
+abbrev pub map : {A B : Type 0} → (A → B) → Sum A → Sum B
+map f s h = s (λ x. h (f x))
+
+abbrev pub bind : {A B : Type 0} → Sum A → (A → Sum B) → Sum B
+bind s t h = s (λ x. t x h)
+
+abbrev pub independent : {A B : Type 0} → Sum A → Sum B → Sum (A × B)
+independent s t = bind s (λ x. map (λ y. (x, y)) t)
+
+pub unit_linear : {A : Type 0} (x : A) → Linear (unit x)
+unit_linear x = ((λ f g h. h x), (λ f g. refl), (λ c f. refl))
+
+pub map_linear : {A B : Type 0} (f : A → B) (s : Sum A) → Linear s → Linear (map f s)
+map_linear f s a =
+    ((λ g h same. a.0 (λ x. g (f x)) (λ x. h (f x)) (λ x. same (f x))),
+     (λ g h. a.1 (λ x. g (f x)) (λ x. h (f x))),
+     (λ c g. a.2 c (λ x. g (f x))))
+
+pub bind_linear : {A B : Type 0} (s : Sum A) (t : A → Sum B)
+    → Linear s → ((x : A) → Linear (t x)) → Linear (bind s t)
+bind_linear s t a b =
+    ((λ f g same. a.0 (λ x. t x f) (λ x. t x g) (λ x. (b x).0 f g same)),
+     (λ f g. a.0 (λ x. t x (λ y. f y + g y)) (λ x. t x f + t x g)
+               (λ x. (b x).1 f g) ∙ a.1 (λ x. t x f) (λ x. t x g)),
+     (λ c f. a.0 (λ x. t x (λ y. c * f y)) (λ x. c * t x f)
+               (λ x. (b x).2 c f) ∙ a.2 c (λ x. t x f)))
+
+pub independent_ext : {A B : Type 0} (p : A → Type 0) (q : B → Type 0) (s : Sum A) (t : Sum B)
+    → Ext p s → Ext q t → Ext (λ z. p z.0 × q z.1) (independent s t)
+independent_ext p q s t left right f g same =
+    left (λ x. t (λ y. f (x, y))) (λ x. t (λ y. g (x, y)))
+      (λ x hx. right (λ y. f (x, y)) (λ y. g (x, y)) (λ y hy. same (x, y) (hx, hy)))
+
+abbrev pub Commute : {A B : Type 0} → Sum A → Sum B → Type 0
+Commute s t = (h : _ → _ → ℕ) → s (λ x. t (h x)) ≡ t (λ y. s (λ x. h x y))
+
+-- Package exactly the laws needed to convert a pointwise kernel calculation
+-- into a statement about all scores. The indices let the checker infer the
+-- carrier and its summation rule at each use.
+pub record Space (A : Type 0) (good : A → Type 0) (s : Sum A) : Type 0 where
+  pub ext : Ext good s
+  pub linear : Linear s
+  pub commute : Commute s s
+
+-- A sampler acts backwards on scores. Its transfer operator acts forwards
+-- on input masses. Duality identifies their counts for every input mass.
+abbrev pub Sampler : Type 0 → Type 0
+Sampler A = A → Sum A
+
+abbrev pub Transfer : Type 0 → Type 0
+Transfer A = (A → ℕ) → A → ℕ
+
+abbrev pub Dual : {A : Type 0} → Sum A → Sampler A → Transfer A → Type 0
+Dual s k p = (f h : _ → ℕ) → s (λ x. f x * k x h) ≡ s (λ y. p f y * h y)
+
+pub compose : {A : Type 0} (s : Sum A) (k l : Sampler A) (p q : Transfer A)
+    → Dual s k p → Dual s l q
+    → Dual s (λ x. bind (k x) l) (λ f. q (p f))
+compose s k l p q first second f h = first f (λ x. l x h) ∙ second (p f) h
+
+pub invariant : {A : Type 0} (good : A → Type 0) (s : Sum A) (k : Sampler A)
+    (p : Transfer A) (w : A → ℕ) (v : ℕ)
+    → Ext good s → Scale s → Dual s k p → ((x : A) → good x → p w x ≡ v * w x)
+    → (h : A → ℕ) → s (λ x. w x * k x h) ≡ v * s (λ y. w y * h y)
+invariant good s k p w v ext scale dual fixed h =
+    dual w h
+    ∙ ext (λ y. p w y * h y) (λ y. v * (w y * h y))
+        (λ y hy. rw (fixed y hy, mul_assoc) refl)
+    ∙ scale v (λ y. w y * h y)
+
+-- Two independent calls. The second call sees the untouched coordinate.
+abbrev pub parallel : {A : Type 0} → Sampler A → Sampler A → Sampler (A × A)
+parallel k l x = independent (k x.0) (l x.1)
+
+abbrev pub tensor : {A : Type 0} → Transfer A → Transfer A → Transfer (A × A)
+tensor p q f z = q (λ y. p (λ x. f (x, y)) z.0) z.1
+
+pub parallel_dual : {A : Type 0} {good : A → Type 0} {s : Sum A} (space : Space A good s) (k l : Sampler A) (p q : Transfer A)
+    → Dual s k p → Dual s l q
+    → Dual (independent s s) (parallel k l) (tensor p q)
+parallel_dual {s = s} space k l p q first second f h =
+    let ext = space.linear.0 in
+    let swap = space.commute in
+    let a : _ → _ → ℕ = λ x y. f (x, y) * k x (λ u. l y (λ v. h (u, v))) in
+    let b : _ → _ → ℕ = λ y u. p (λ x. f (x, y)) u * l y (λ v. h (u, v)) in
+    swap a
+    ∙ ext (λ y. s (λ x. a x y)) (λ y. s (b y))
+        (λ y. first (λ x. f (x, y)) (λ u. l y (λ v. h (u, v))))
+    ∙ swap b
+    ∙ ext (λ u. s (λ y. b y u)) (λ u. s (λ v. tensor p q f (u, v) * h (u, v)))
+        (λ u. second (λ y. p (λ x. f (x, y)) u) (λ v. h (u, v)))
+
+-- An implementation draws a tape, produces a state and then scores it.
+-- Its matrix counts the same outputs, one destination at a time.
+pub sampling : {A T : Type 0} (good : A → Type 0) (s : Sum A) (raw : Sum T)
+    (run : A → T → A) (pt entry : A → A → ℕ)
+    → Space A good s → Linear raw → Commute s raw
+    → ((z : A) (h : A → ℕ) → good z → s (λ y. h y * pt z y) ≡ h z)
+    → ((x : A) (t : T) → good x → good (run x t))
+    → ((x y : A) → good x → good y → raw (λ t. pt (run x t) y) ≡ entry x y)
+    → Dual s (λ x. map (run x) raw) (λ f y. s (λ x. f x * entry x y))
+sampling good s raw run pt entry space lin swap point closed counts f h =
+    let ext = space.ext in
+    let scale = space.linear.2 in
+    let exchange = space.commute in
+    let row : (x : _) → good x → raw (λ t. h (run x t)) ≡ s (λ y. h y * entry x y) =
+          λ x hx.
+            lin.0 (λ t. h (run x t)) (λ t. s (λ y. h y * pt (run x t) y))
+              (λ t. sym (point (run x t) h (closed x t hx)))
+            ∙ sym (swap (λ y t. h y * pt (run x t) y))
+            ∙ ext (λ y. raw (λ t. h y * pt (run x t) y)) (λ y. h y * entry x y)
+                (λ y hy. lin.2 (h y) (λ t. pt (run x t) y)
+                  ∙ ap (λ z. h y * z) (counts x y hx hy)) in
+    let term : _ → _ → ℕ = λ x y. f x * (h y * entry x y) in
+    ext (λ x. f x * raw (λ t. h (run x t))) (λ x. s (term x))
+      (λ x hx. ap (λ v. f x * v) (row x hx) ∙ sym (scale (f x) (λ y. h y * entry x y)))
+    ∙ exchange term
+    ∙ ext (λ y. s (λ x. term x y)) (λ y. s (λ x. f x * entry x y) * h y)
+        (λ y hy.
+          ext (λ x. term x y) (λ x. h y * (f x * entry x y))
+            (λ x hx. rw (← mul_assoc (f x), mul_comm (f x) (h y), mul_assoc) refl)
+          ∙ scale (h y) (λ x. f x * entry x y)
+          ∙ mul_comm (h y) _)
+
+-- A constant score counts the whole sample space, including unused draws.
+abbrev pub Total : {A : Type 0} → Sum A → ℕ → Type 0
+Total s v = (c : ℕ) → s (λ _. c) ≡ c * v
+
+pub product_total : {A B : Type 0} (s : Sum A) (t : Sum B) (u v : ℕ)
+    → Total s u → Total t v → Total (independent s t) (u * v)
+product_total s t u v left right c =
+    ap (λ z. s (λ _. z)) (right c) ∙ left (c * v)
+    ∙ mul_assoc c v u ∙ ap (λ z. c * z) (mul_comm v u)
+
+-- Counting on a restricted state space. A score that is constant only on
+-- valid outputs must still give the total. This property composes.
+abbrev pub Normalized : {A : Type 0} → (A → Type 0) → Sampler A → ℕ → Type 0
+Normalized good k v =
+    (x : _) → good x → (h : _ → ℕ) (c : ℕ) → ((y : _) → good y → h y ≡ c) → k x h ≡ c * v
+
+pub compose_normalized : {A : Type 0} (good : A → Type 0) (k l : Sampler A) (u v : ℕ)
+    → Normalized good k u → Normalized good l v → Normalized good (λ x. bind (k x) l) (u * v)
+compose_normalized good k l u v first second x hx h c same =
+    first x hx (λ y. l y h) (c * v) (λ y hy. second y hy h c same)
+    ∙ mul_assoc c v u ∙ ap (λ z. c * z) (mul_comm v u)

@@ -1,0 +1,94 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌-◌, ◌<◌
+from Probability.Uniform use Tape, tapes, words_comm, words_congr
+from native.List use length
+from std.List use [], ◌++◌, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- Pull out the chosen coordinate, keeping all the others in their original order.
+abbrev pub exchange : Tape → Tape
+exchange [] = []
+exchange (x ∷ []) = x ∷ []
+exchange (x ∷ y ∷ xs) = y ∷ x ∷ xs
+
+abbrev pub pull : ℕ → Tape → Tape
+pull zero xs = xs
+pull (suc i) [] = []
+pull (suc i) (x ∷ xs) = exchange (x ∷ pull i xs)
+
+pub pull_at : (before after : Tape) (x : ℕ)
+    → pull (length before) (before ++ (x ∷ after)) ≡ x ∷ (before ++ after)
+pull_at [] after x = refl
+pull_at (y ∷ ys) after x = ap (λ t. exchange (y ∷ t)) (pull_at ys after x)
+
+pub pull_sum : (d n i : ℕ) (f : Tape → ℕ) → i < n
+    → tapes d n (λ xs. f (pull i xs)) ≡ tapes d n f
+pull_sum d n zero f ok = refl
+pull_sum d zero (suc i) f ok = absurd omega
+pull_sum d (suc zero) (suc i) f ok = absurd omega
+pull_sum d (suc (suc n)) (suc i) f ok =
+    words_congr d
+      (λ x. tapes d (suc n) (λ xs. f (exchange (x ∷ pull i xs))))
+      (λ x. tapes d (suc n) (λ xs. f (exchange (x ∷ xs))))
+      (λ x. pull_sum d (suc n) i (λ xs. f (exchange (x ∷ xs))) omega)
+    ∙ words_comm d d (λ x y. tapes d n (λ xs. f (y ∷ x ∷ xs)))
+
+-- The state can carry the phase, worklist and ordered IDs of unqueried coordinates.
+-- Deterministic visits (including a change of phase) consume no word. A query
+-- names a rank among the remaining coordinates. Its continuation sees only the word.
+pub data Action (S : Type 0) (n : ℕ) : Type 0 where
+  halt : Action S n
+  skipStep : S → Action S n
+  ask : (i : ℕ) → i < n → (ℕ → S) → Action S n
+
+abbrev pub Policy : Type 0 → Type 0
+Policy S = S → (n : ℕ) → Action S n
+
+abbrev pub Score : Type 0 → Type 0
+Score S = S → Tape → ℕ
+
+abbrev pub Order : Type 0
+Order = ℕ → Tape → Tape
+
+abbrev pub sequential : Order
+sequential i xs = xs
+
+abbrev pub consume : {S : Type 0} → (ℕ → S) → Score S → Tape → ℕ
+consume go more [] = 0
+consume go more (x ∷ xs) = more (go x) xs
+
+abbrev pub perform : {S : Type 0} → Order → Score S → (ℕ → Score S)
+    → (n : ℕ) → S → Action S n → Tape → ℕ
+perform order score more n s halt xs = score s xs
+perform order score more n s (skipStep t) xs = more n t xs
+perform order score more n s (ask i ok go) xs =
+    consume go (more (n - 1)) (order i xs)
+
+-- Fuel bounds the number of visits, including skips. The observable may inspect
+-- both the final state and all unused words. Initial tapes have exactly n words.
+abbrev pub evaluate : {S : Type 0} → Order → Policy S → Score S → ℕ → ℕ → Score S
+evaluate order policy score zero n s xs = score s xs
+evaluate order policy score (suc k) n s xs =
+    perform order score (evaluate order policy score k) n s (policy s n) xs
+
+step_sum : {S : Type 0} → (d : ℕ) (score : Score S) (eager lazy : ℕ → Score S)
+    → ((m : ℕ) (t : S) → tapes d m (eager m t) ≡ tapes d m (lazy m t))
+    → (n : ℕ) (s : S) (a : Action S n)
+    → tapes d n (perform pull score eager n s a)
+        ≡ tapes d n (perform sequential score lazy n s a)
+step_sum d score eager lazy ih n s halt = refl
+step_sum d score eager lazy ih n s (skipStep t) = ih n t
+step_sum d score eager lazy ih zero s (ask i ok go) = absurd omega
+step_sum d score eager lazy ih (suc n) s (ask i ok go) =
+    let pred : suc n - 1 ≡ n = omega in
+    rw pred (
+      pull_sum d (suc n) i (consume go (eager n)) ok
+      ∙ words_congr d (λ x. tapes d n (eager n (go x))) (λ x. tapes d n (lazy n (go x)))
+          (λ x. ih n (go x)))
+
+pub deferred : {S : Type 0} → (d n fuel : ℕ) (policy : Policy S) (score : Score S) (s : S)
+    → tapes d n (evaluate pull policy score fuel n s)
+        ≡ tapes d n (evaluate sequential policy score fuel n s)
+deferred d n zero policy score s = refl
+deferred d n (suc k) policy score s =
+    step_sum d score (evaluate pull policy score k) (evaluate sequential policy score k)
+      (λ m t. deferred d m k policy score t) n s (policy s n)

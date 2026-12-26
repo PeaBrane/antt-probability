@@ -1,0 +1,68 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Probability.Distribution use Dist, count, map, uniform
+from Probability.Uniform use Tape, power, power_positive, tape_constant, tape_linear, tapes, words
+from native.Bool use ltb
+from native.Nat use mul-suc, mul-zero
+from std.Bool use Bool, cond, false, true
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use refl, ◌≡◌, ◌∙◌
+
+-- Independent words in [0, d). A total deterministic program reading
+-- this tape inherits an exact distribution, even if it returns early.
+abbrev pub tape : (d n : ℕ) → 0 < d → Dist Tape (power d n)
+tape d n pos = record {
+    sum = tapes d n;
+    linear = tape_linear d n;
+    total = tape_constant d n;
+    positive = power_positive d n pos;
+  }
+
+abbrev pub sample : {A : Type 0} (d n : ℕ) → 0 < d → (Tape → A) → Dist A (power d n)
+sample d n pos run = map run (tape d n pos)
+
+-- The threshold saturates at the number of possible words.
+abbrev pub threshold : (a b : ℕ) → 0 < b → Dist Bool b
+threshold a b pos = map (λ i. ltb i a) (uniform b pos)
+
+-- Evaluate the success contribution without enumerating the words.
+pub draw_cut : (a b z : ℕ) (f : ℕ → ℕ)
+    → ((i : ℕ) → f i ≡ cond (ltb i a) z 0)
+    → words b f ≡ z * (a - (a - b))
+draw_cut a zero z f h =
+    let e : a - (a - 0) ≡ 0 = omega in rw (e, mul-zero z) refl
+draw_cut a (suc b) z f h =
+    let cases : (b < a) ⊎ (a ≤ b) = omega in
+    rw (draw_cut a b z f h, h b)
+      (elim cases [
+        | inl lt ↦
+            let e : a - (a - suc b) ≡ suc (a - (a - b)) = omega in
+            rw (e, mul-suc z) grind_qf
+        | inr ge ↦
+            let e : a - (a - suc b) ≡ a - (a - b) = omega in rw e grind_qf
+      ])
+
+pub threshold_count : (a b : ℕ) (pos : 0 < b)
+    → count (threshold a b pos) (λ x. x) ≡ a - (a - b)
+threshold_count a b pos =
+    draw_cut a b 1 (λ i. cond (ltb i a) 1 0) (λ i. refl) ∙ (omega)
+
+pub threshold_exact : (a b : ℕ) (pos : 0 < b)
+    → a ≤ b → count (threshold a b pos) (λ x. x) ≡ a
+threshold_exact a b pos h = threshold_count a b pos ∙ (omega)
+
+-- Split an arbitrary payoff across success and failure, including
+-- programs that ignore the suffix of a tape.
+pub tape_payload : (b n : ℕ) (p : List ℕ → Bool) (pay : Bool → ℕ)
+    → tapes b n (λ xs. pay (p xs))
+      ≡ pay true * tapes b n (λ xs. cond (p xs) 1 0)
+        + pay false * tapes b n (λ xs. cond (p xs) 0 1)
+tape_payload b n p pay =
+    let lin = tape_linear b n in
+    let yes : List ℕ → ℕ = λ t. cond (p t) 1 0 in
+    let no : List ℕ → ℕ = λ t. cond (p t) 0 1 in
+    let split : (t : Bool) → pay t ≡ pay true * cond t 1 0 + pay false * cond t 0 1 =
+          elim [ false ↦ omega | true ↦ omega ] in
+    lin.0 (λ t. pay (p t)) (λ t. pay true * yes t + pay false * no t) (λ t. split (p t))
+    ∙ lin.1 (λ t. pay true * yes t) (λ t. pay false * no t)
+    ∙ (rw (lin.2 (pay true) yes, lin.2 (pay false) no) refl)

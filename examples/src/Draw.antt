@@ -1,0 +1,27 @@
+from Prim.Native.Nat use ℕ, ◌<◌, ◌≤◌
+from Probability.Distribution use count
+from Probability.Rand use sample, threshold, threshold_exact
+from native.Bool use ltb
+from std.Bool use Bool, cond, false
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- The same threshold law works for every word width and any valid cutoff.
+pub hits : (d a : ℕ) (pos : 0 < d) → a ≤ d → count (threshold a d pos) (λ x. x) ≡ a
+hits d a pos h = threshold_exact a d pos h
+
+-- Stop after a failed first draw. The discarded second word must still
+-- contribute its multiplicity when counting all possible executions.
+abbrev pub both : List ℕ → Bool
+both [] = false
+both (x ∷ []) = false
+both (x ∷ y ∷ xs) = cond (ltb x 3) (ltb y 2) false
+
+pub accepted : count (sample 4 2 omega both) (λ x. x) ≡ 6
+accepted = refl
+
+pub impossible : count (threshold 0 4 omega) (λ x. x) ≡ 0
+impossible = hits 4 0 omega omega
+
+pub saturated : count (threshold 7 4 omega) (λ x. x) ≡ 4
+saturated = refl

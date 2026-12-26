@@ -1,0 +1,22 @@
+from Prim.Native.Nat use suc, zero, ℕ
+from Probability.Decisions use Policy, Score, ask, deferred, evaluate, halt, pull, sequential, skipStep
+from Probability.Uniform use tapes
+from native.Bool use eqb, ltb
+from std.Bool use cond
+from std.Path use refl, sym, ◌∙◌, ◌≡◌
+
+-- Query edge 1 first, with cutoff 3. The next visit skips edge 0.
+abbrev pub blue_skip : Policy ℕ
+blue_skip zero zero = halt
+blue_skip zero (suc zero) = halt
+blue_skip zero (suc (suc n)) = ask 1 omega (λ x. cond (ltb x 3) 1 2)
+blue_skip (suc k) n = skipStep (suc k)
+
+abbrev pub accepted : Score ℕ
+accepted s xs = cond (eqb s 1) 1 0
+
+pub blue_skip_count : tapes 4 2 (evaluate pull blue_skip accepted 2 2 0) ≡ 12
+blue_skip_count = refl
+
+pub blue_skip_lazy : tapes 4 2 (evaluate sequential blue_skip accepted 2 2 0) ≡ 12
+blue_skip_lazy = sym (deferred 4 2 2 blue_skip accepted 0) ∙ blue_skip_count

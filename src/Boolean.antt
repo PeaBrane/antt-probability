@@ -1,0 +1,47 @@
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌
+from Probability.Finite use Add, Commute, Congr, Ext, Linear, Scale, Space, Sum, Total
+from std.Bool use Bool, false, true
+from std.Path use refl, sym, ◌≡◌
+
+-- Both Boolean values are valid, with one occurrence of each in the sum.
+abbrev pub valid : Bool → Type 0
+valid x = x ≡ x
+
+abbrev pub sum : Sum Bool
+sum f = f false + f true
+
+abbrev pub indicator : Bool → Bool → ℕ
+indicator false false = 1
+indicator false true = 0
+indicator true false = 0
+indicator true true = 1
+
+pub point : (x : Bool) (f : Bool → ℕ) → valid x
+    → sum (λ y. f y * indicator x y) ≡ f x
+point false f hx = omega
+point true f hx = omega
+
+pub ext : Ext valid sum
+ext f g same = rw (same false refl, same true refl) refl
+
+congr : Congr sum
+congr f g same = ext f g (λ x hx. same x)
+
+add : Add sum
+add f g = omega
+
+scale : Scale sum
+scale c f = omega
+
+pub linear : Linear sum
+linear = (congr, add, scale)
+
+-- Summing over Bool commutes with every additive score sum.
+pub commute : {A : Type 0} (s : Sum A) → Add s → Commute sum s
+commute s add_s h = sym (add_s (h false) (h true))
+
+pub space : Space Bool valid sum
+space = record { ext = ext; linear = linear; commute = commute sum add }
+
+pub total : Total sum 2
+total c = omega

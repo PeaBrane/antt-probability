@@ -1,0 +1,254 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌≤◌
+from Probability.Markov use Balanced
+from Probability.Rand use draw_cut, tape_payload
+from Probability.Uniform use power, power_add, tape_constant, tape_linear, tapes
+from Probability.Finite use Add, Scale
+from native.Bool use ltb
+from native.Nat use mul-add, mul_assoc, mul_comm
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌≡◌, ◌∙◌
+
+abbrev pub accept_prefix : ℕ → ℕ → List ℕ → Bool
+accept_prefix a zero xs = true
+accept_prefix a (suc k) [] = false
+accept_prefix a (suc k) (x ∷ xs) = cond (ltb x a) (accept_prefix a k xs) false
+
+-- All numbers count assignments. A tape has one independent bounded entry
+-- per possible test even when the executable returns before inspecting the suffix.
+abbrev pub wins : ℕ → ℕ → ℕ → ℕ → ℕ
+wins a b n k = tapes b n (λ xs. cond (accept_prefix a k xs) 1 0)
+
+abbrev pub losses : ℕ → ℕ → ℕ → ℕ → ℕ
+losses a b n k = tapes b n (λ xs. cond (accept_prefix a k xs) 0 1)
+
+tape_total : (b n : ℕ) (p : List ℕ → Bool)
+    → tapes b n (λ xs. cond (p xs) 1 0) + tapes b n (λ xs. cond (p xs) 0 1) ≡ power b n
+tape_total b n p =
+    let lin = tape_linear b n in
+    let yes : List ℕ → ℕ = λ t. cond (p t) 1 0 in
+    let no : List ℕ → ℕ = λ t. cond (p t) 0 1 in
+    sym (lin.1 yes no) ∙ lin.0 (λ t. yes t + no t) (λ t. 1) (λ t. grind_qf)
+    ∙ tape_constant b n 1 ∙ (omega)
+
+pub normalized : (a b n k : ℕ) → wins a b n k + losses a b n k ≡ power b n
+normalized a b n k = tape_total b n (accept_prefix a k)
+
+head_count : (a b n k x : ℕ)
+    → tapes b n (λ xs. cond (accept_prefix a (suc k) (x ∷ xs)) 1 0)
+      ≡ cond (ltb x a) (wins a b n k) 0
+head_count a b n k x = go (ltb x a)
+  where
+    go : (ok : Bool)
+        → tapes b n (λ xs. cond (cond ok (accept_prefix a k xs) false) 1 0)
+          ≡ cond ok (wins a b n k) 0
+    go true = refl
+    go false = rw (tape_constant b n 0) omega
+
+pub wins_zero : (a b n : ℕ) → wins a b n 0 ≡ power b n
+wins_zero a b n = rw (tape_constant b n 1) omega
+
+pub wins_formula : (a b n k : ℕ) → a ≤ b → k ≤ n
+    → wins a b n k ≡ power a k * power b (n - k)
+wins_formula a b n zero h hk =
+    let e : n - 0 ≡ n = omega in rw (wins_zero a b n, e) omega
+wins_formula a b zero (suc k) h hk = absurd omega
+wins_formula a b (suc n) (suc k) h hk =
+    let f : ℕ → ℕ = λ x. tapes b n (λ xs. cond (accept_prefix a (suc k) (x ∷ xs)) 1 0) in
+    let c : a - (a - b) ≡ a = omega in
+    let r : suc n - suc k ≡ n - k = omega in
+    rw (draw_cut a b (wins a b n k) f (head_count a b n k), c, r, wins_formula a b n k h omega,
+        mul_assoc, mul_comm (power b (n - k)) a, ← mul_assoc) refl
+
+pub rotate : (x y z : ℕ) → x * y * z ≡ x * z * y
+rotate x y z = rw (mul_assoc x, mul_comm y z, ← mul_assoc x) refl
+
+abbrev pub gibbs : ℕ → ℕ → ℕ → ℕ → ℕ
+gibbs m d n u = power m u * power d (n - u)
+
+rise : (m d n u v : ℕ) → u ≤ v → v ≤ n
+    → gibbs m d n u * power m (v - u) ≡ gibbs m d n v * power d (v - u)
+rise m d n u v le hv =
+    let up : u + (v - u) ≡ v = omega in
+    let down : (n - v) + (v - u) ≡ n - u = omega in
+    rw (rotate (power m u), ← power_add m u, up, mul_assoc (power m v),
+        ← power_add d (n - v), down) refl
+
+swap_rise : (a b d n u v : ℕ) → u ≤ v → v ≤ n
+    → gibbs a d n u * gibbs b d n v * power a (v - u)
+      ≡ gibbs a d n v * gibbs b d n u * power b (v - u)
+swap_rise a b d n u v le hv =
+    rw (rotate (gibbs a d n u), rise a d n u v le hv,
+        rotate (gibbs a d n v) (power d (v - u)), mul_assoc (gibbs a d n v),
+        ← rise b d n u v le hv, ← mul_assoc (gibbs a d n v)) refl
+
+-- Lift the uphill ratio to exact flux on the common padded tape.
+transfer : (a b n u v s x y : ℕ) → a ≤ b → u ≤ v → v - u ≤ n
+    → x * power a (v - u) ≡ y * power b (v - u)
+    → s * x * wins a b n (v - u) ≡ s * y * wins a b n (u - v)
+transfer a b n u v s x y h le hv ratio =
+    let k = v - u in
+    let zero_back : u - v ≡ 0 = omega in
+    let fill : k + (n - k) ≡ n = omega in
+    rw (zero_back, wins_zero a b n, wins_formula a b n k h omega,
+        mul_assoc s x, ← mul_assoc x (power a k), ratio, mul_assoc y (power b k),
+        ← power_add b k, fill, ← mul_assoc s y) refl
+
+pub site_balance : (m d n u v s : ℕ) → m ≤ d → u ≤ n → v ≤ n
+    → s * gibbs m d n u * wins m d n (v - u)
+      ≡ s * gibbs m d n v * wins m d n (u - v)
+site_balance m d n u v s h hu hv =
+    let cases : (u ≤ v) ⊎ (v ≤ u) = omega in
+    elim cases [
+      | inl le ↦ transfer m d n u v s _ _ h le omega (rise m d n u v le hv)
+      | inr ge ↦ sym (transfer m d n v u s _ _ h ge omega (rise m d n v u ge hu))
+    ]
+
+pub exchange_balance : (a b d n u v s : ℕ) → a ≤ b → u ≤ n → v ≤ n
+    → s * (gibbs a d n u * gibbs b d n v) * wins a b n (v - u)
+      ≡ s * (gibbs a d n v * gibbs b d n u) * wins a b n (u - v)
+exchange_balance a b d n u v s h hu hv =
+    let cases : (u ≤ v) ⊎ (v ≤ u) = omega in
+    elim cases [
+      | inl le ↦ transfer a b n u v s _ _ h le omega (swap_rise a b d n u v le hv)
+      | inr ge ↦ sym (transfer a b n v u s _ _ h ge omega (swap_rise a b d n v u ge hu))
+    ]
+
+-- Sum the accepted incoming flux and the rejected self-loop. A fixed point
+-- of the proposal simply receives both counts at the same configuration.
+pub incoming : (a b n k j x y : ℕ)
+    → x * wins a b n k ≡ y * wins a b n j
+    → y * wins a b n j + x * losses a b n k ≡ power b n * x
+incoming a b n k j x y flux =
+    rw (← flux, ← mul-add x, normalized a b n k, mul_comm x) refl
+
+-- Finite-state interface. The point laws allow a sum over a restricted
+-- set of valid states, with the same total and state predicate as Markov.
+abbrev pub Point : {A : Type 0} → (A → A → ℕ) → Type 0
+Point pt = (x y : _) → ((x ≡ y) × (pt x y ≡ 1)) ⊎ ((x ≡ y → ⊥) × (pt x y ≡ 0))
+
+abbrev pub Measure : {A : Type 0} → (A → Type 0) → ((A → ℕ) → ℕ) → (A → A → ℕ) → Type 0
+Measure good total pt =
+    Add total × Scale total × ((x : _) → good x → total (pt x) ≡ 1) × Point pt
+
+abbrev pub Move : {A : Type 0} → (A → Type 0) → (A → A) → Type 0
+Move good f = ((x : _) → good x → good (f x)) × ((x : _) → good x → f (f x) ≡ x)
+
+abbrev pub step : {A : Type 0} → (A → A → ℕ) → (A → A) → (A → ℕ) → ℕ → ℕ → ℕ
+    → ℕ × (A → A → ℕ)
+step pt f u a b n =
+    (power b n, λ x y. wins a b n (u (f x) - u x) * pt (f x) y
+                       + losses a b n (u (f x) - u x) * pt x y)
+
+-- Each proposal is a deterministic map on states, with one reverse
+-- partner. Include the identity map for rejections and for fixed points.
+point_balance : {A : Type 0} (good : A → Type 0) (w h : A → ℕ) (pt : A → A → ℕ) (f : A → A)
+    → Point pt
+    → ((x : A) → good x → f (f x) ≡ x)
+    → ((x : A) → good x → w x * h x ≡ w (f x) * h (f x))
+    → (x y : A) → good x → good y
+    → w x * (h x * pt (f x) y) ≡ w y * (h y * pt (f y) x)
+point_balance good w h pt f point inv flux x y hx hy =
+    elim (point (f x) y) [
+      | inl p ↦ elim (point (f y) x) [
+          | inl q ↦ rw (p.1, q.1)
+              (omega (flux x hx ∙ ap (λ t. w t * h t) p.0))
+          | inr q ↦ absurd (q.0 (ap f (sym p.0) ∙ inv x hx))
+        ]
+      | inr p ↦ elim (point (f y) x) [
+          | inl q ↦ absurd (p.0 (ap f (sym q.0) ∙ inv y hy))
+          | inr q ↦ rw (p.1, q.1) omega
+        ]
+    ]
+
+pub move_balanced : {A : Type 0} (good : A → Type 0) (total : (A → ℕ) → ℕ)
+    (w : A → ℕ) (pt : A → A → ℕ) (f : A → A) (u : A → ℕ) (a b n : ℕ)
+    → Measure good total pt → Move good f
+    → ((x : A) → good x
+        → w x * wins a b n (u (f x) - u x) ≡ w (f x) * wins a b n (u x - u (f x)))
+    → Balanced good total w (step pt f u a b n)
+move_balanced {A} good total w pt f u a b n laws move flux =
+    let hit : A → ℕ = λ x. wins a b n (u (f x) - u x) in
+    let stay : A → ℕ = λ x. losses a b n (u (f x) - u x) in
+    let both : (x : A) → good x → w x * hit x ≡ w (f x) * hit (f x) =
+        λ x hx. rw (move.1 x hx) (flux x hx) in
+    (λ x hx.
+        laws.0 (λ y. hit x * pt (f x) y) (λ y. stay x * pt x y)
+        ∙ (rw (laws.1 (hit x) (pt (f x)), laws.1 (stay x) (pt x),
+               laws.2 (f x) (move.0 x hx), laws.2 x hx)
+             (omega (normalized a b n (u (f x) - u x)))),
+     λ x y hx hy.
+        let accept = point_balance good w hit pt f laws.3 move.1 both x y hx hy in
+        let reject = point_balance good w stay pt (λ z. z) laws.3
+                       (λ z hz. refl) (λ z hz. refl) x y hx hy in
+        rw (mul-add (w x), mul-add (w y), accept, reject) refl)
+
+pub site_balanced : {A : Type 0} (good : A → Type 0) (total : (A → ℕ) → ℕ)
+    (w : A → ℕ) (pt : A → A → ℕ) (f : A → A) (u s : A → ℕ) (m d n : ℕ)
+    → m ≤ d → Measure good total pt → Move good f
+    → ((x : A) → good x → u x ≤ n)
+    → ((x : A) → good x → s (f x) ≡ s x)
+    → ((x : A) → good x → w x ≡ s x * gibbs m d n (u x))
+    → Balanced good total w (step pt f u m d n)
+site_balanced good total w pt f u s m d n h laws move bound spectator rep =
+    move_balanced good total w pt f u m d n laws move
+      (λ x hx.
+         let hy = move.0 x hx in
+         rw (rep x hx, rep (f x) hy, spectator x hx)
+            (site_balance m d n (u x) (u (f x)) (s x) h (bound x hx) (bound (f x) hy)))
+
+pub swap_balanced : {A : Type 0} (good : A → Type 0) (total : (A → ℕ) → ℕ)
+    (w : A → ℕ) (pt : A → A → ℕ) (f : A → A) (u s : A → ℕ) (a b d n : ℕ)
+    → a ≤ b → Measure good total pt → Move good f
+    → ((x : A) → good x → u x ≤ n)
+    → ((x : A) → good x → s (f x) ≡ s x)
+    → ((x : A) → good x
+        → w x ≡ s x * (gibbs a d n (u x) * gibbs b d n (u (f x))))
+    → Balanced good total w (step pt f u a b n)
+swap_balanced good total w pt f u s a b d n h laws move bound spectator rep =
+    move_balanced good total w pt f u a b n laws move
+      (λ x hx.
+         let hy = move.0 x hx in
+         rw (rep x hx, rep (f x) hy, spectator x hx, move.1 x hx)
+            (exchange_balance a b d n (u x) (u (f x)) (s x) h (bound x hx) (bound (f x) hy)))
+
+-- The actual distribution of the state selected by the executable's
+-- Boolean return equals the transition used in the equilibrium proof.
+pub step_count : {A : Type 0} (pt : A → A → ℕ) (f : A → A) (u : A → ℕ)
+    (a b n : ℕ) (x y : A)
+    → tapes b n (λ xs. pt (cond (accept_prefix a (u (f x) - u x) xs) (f x) x) y)
+      ≡ (step pt f u a b n).1 x y
+step_count pt f u a b n x y =
+    tape_payload b n (accept_prefix a (u (f x) - u x)) (λ ok. pt (cond ok (f x) x) y)
+    ∙ (rw (mul_comm (pt (f x) y), mul_comm (pt x y)) refl)
+
+-- A local proposal may change the energy by much less than the global
+-- energy bound. Only the local bound determines the tape length.
+pub bounded_site_balance : (m d n budget u v s : ℕ) → m ≤ d → u ≤ n → v ≤ n
+    → v - u ≤ budget → u - v ≤ budget
+    → s * gibbs m d n u * wins m d budget (v - u)
+      ≡ s * gibbs m d n v * wins m d budget (u - v)
+bounded_site_balance m d n budget u v s h hu hv uv vu =
+    let cases : (u ≤ v) ⊎ (v ≤ u) = omega in
+    elim cases [
+      | inl le ↦ transfer m d budget u v s _ _ h le uv (rise m d n u v le hv)
+      | inr ge ↦ sym (transfer m d budget v u s _ _ h ge vu (rise m d n v u ge hu))
+    ]
+
+pub bounded_site_balanced : {A : Type 0} (good : A → Type 0) (total : (A → ℕ) → ℕ)
+    (w : A → ℕ) (pt : A → A → ℕ) (f : A → A) (u s : A → ℕ) (m d n budget : ℕ)
+    → m ≤ d → Measure good total pt → Move good f
+    → ((x : A) → good x → u x ≤ n)
+    → ((x : A) → good x → s (f x) ≡ s x)
+    → ((x : A) → good x → w x ≡ s x * gibbs m d n (u x))
+    → ((x : A) → good x → u (f x) - u x ≤ budget)
+    → Balanced good total w (step pt f u m d budget)
+bounded_site_balanced good total w pt f u s m d n budget h laws move bound spectator rep delta =
+    move_balanced good total w pt f u m d budget laws move
+      (λ x hx.
+         let hy = move.0 x hx in
+         let back : u x - u (f x) ≤ budget = rw (move.1 x hx) at (delta (f x) hy) in
+         rw (rep x hx, rep (f x) hy, spectator x hx)
+            (bounded_site_balance m d n budget (u x) (u (f x)) (s x) h
+              (bound x hx) (bound (f x) hy) (delta x hx) back))

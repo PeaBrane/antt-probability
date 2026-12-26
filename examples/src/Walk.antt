@@ -1,0 +1,71 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌
+from Probability.Boolean use commute, indicator, point, space, sum, valid
+from Probability.Finite use Dual, Sampler, Sum, invariant, map, sampling
+from Probability.Markov use Balanced, Stationary, Step, push, reversible
+from Probability.Uniform use word_linear, words
+from std.Bool use Bool, false, true
+from std.Path use refl, ◌≡◌
+
+-- Draw uniformly from {0, 1, 2, 3}. The two states switch with probabilities
+-- 1/4 from false and 1/2 from true.
+abbrev pub draw : Sum ℕ
+draw = words 4
+
+abbrev pub run : Bool → ℕ → Bool
+run false zero = true
+run false (suc n) = false
+run true zero = false
+run true (suc zero) = false
+run true (suc (suc n)) = true
+
+abbrev pub sampler : Sampler Bool
+sampler x = map (run x) draw
+
+-- Count the outcomes in each row of the transition matrix.
+abbrev pub entry : Bool → Bool → ℕ
+entry false false = 3
+entry false true = 1
+entry true false = 2
+entry true true = 2
+
+abbrev pub step : Step Bool
+step = (4, entry)
+
+pub transition_count : (x y : Bool) → draw (λ n. indicator (run x n) y) ≡ entry x y
+transition_count false false = refl
+transition_count false true = refl
+transition_count true false = refl
+transition_count true true = refl
+
+-- This proves equality for every input mass and output score.
+pub sampler_dual : Dual sum sampler (push sum step)
+sampler_dual = sampling valid sum draw run indicator entry space (word_linear 4)
+    (commute draw (word_linear 4).1) point (λ x n hx. refl)
+    (λ x y hx hy. transition_count x y)
+
+abbrev pub weight : Bool → ℕ
+weight false = 2
+weight true = 1
+
+row_count : (x : Bool) → valid x → sum (entry x) ≡ 4
+row_count false hx = refl
+row_count true hx = refl
+
+balance : (x y : Bool) → valid x → valid y → weight x * entry x y ≡ weight y * entry y x
+balance false false hx hy = refl
+balance false true hx hy = refl
+balance true false hx hy = refl
+balance true true hx hy = refl
+
+pub balanced : Balanced valid sum weight step
+balanced = (row_count, balance)
+
+pub stationary : Stationary valid sum weight step
+stationary = reversible valid sum weight step space.ext space.linear.2 balanced
+
+-- The probability weights 2/3 and 1/3 are preserved after each step. The
+-- factor of 4 accounts for scoring every draw rather than averaging.
+pub stationary_sampler : (f : Bool → ℕ)
+    → sum (λ x. weight x * sampler x f) ≡ 4 * sum (λ y. weight y * f y)
+stationary_sampler f = invariant valid sum sampler (push sum step) weight 4
+    space.ext space.linear.2 sampler_dual stationary f
