@@ -2,4 +2,5 @@ pub mod Coin
 pub mod Deferred
 pub mod Draw
 pub mod Metropolis
+pub mod Shards
 pub mod Walk

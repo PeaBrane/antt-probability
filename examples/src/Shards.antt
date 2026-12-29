@@ -1,0 +1,23 @@
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌
+from Probability.Buckets use Selected, Tickets, exact_mass, shard_agrees
+from native.Bool use eqb
+from native.Fin use Fin
+from std.Bool use So
+from std.Equiv use ◌≃◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+
+-- The first two entries have mass five. The next shard contains
+-- a masked entry. Its local tickets 0, 1 and 2 are global tickets 5, 6 and 7.
+pub local_to_global : (tail : List ℕ) (t i j : ℕ) → t < 3
+    → Selected [ 2, 0, 1 ] t i
+    → Selected ([ 1, 4 ] ++ ([ 2, 0, 1 ] ++ tail)) (5 + t) j
+    → j ≡ 2 + i
+local_to_global tail t i j valid inner outer =
+    shard_agrees [ 1, 4 ] [ 2, 0, 1 ] tail t i j valid inner outer
+
+-- Even on a boundary, no valid ticket selects the masked entry.
+pub masked : (pick : Tickets [ 2, 0, 1 ] → ℕ)
+    → ((t : Tickets [ 2, 0, 1 ]) → Selected [ 2, 0, 1 ] t.val (pick t))
+    → ((t : Tickets [ 2, 0, 1 ]) × So (eqb (pick t) 1)) ≃ Fin 0
+masked pick correct = exact_mass [ 2, 0, 1 ] pick correct 1 omega

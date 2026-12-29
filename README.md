@@ -23,7 +23,7 @@ stationarity back to the sampler. No trajectory sampling is needed.
 With Git, Bash, a C toolchain and Rust via rustup, run in an empty directory.
 
 ```sh
-git clone --branch v0.1.0 --depth=1 https://github.com/PeaBrane/antt-probability.git
+git clone --depth=1 https://github.com/PeaBrane/antt-probability.git
 git init upstream
 git -C upstream fetch --depth=1 https://github.com/anthropics/rattle.git 3237c1496bb7566637d2bacf51c67d8c984d4e56
 git -C upstream checkout --detach FETCH_HEAD
@@ -33,8 +33,8 @@ ln -s upstream/antt antt
 ```
 
 The script checks the library with a cold proof cache, checks the examples
-as a separate project, then requires two wrong claims to fail at their
-named proofs. Set `ANTT` to the absolute path of an existing checker to
+as a separate project, then requires four wrong claims to fail at their
+named proofs and rechecks the restored client. Set `ANTT` to the absolute path of an existing checker to
 reuse it. Run `./antt-probability/check.sh --mathlib` to also check the
 optional [rational probability adapter](mathlib/src/Lib.antt).
 
@@ -79,11 +79,26 @@ for a multi-temperature cycle.
 | Goal | Where to start |
 | --- | --- |
 | Build exact distributions | [Distribution](src/Distribution.antt) has point masses, uniform draws, weighted coins, map, bind, products, likelihood reweighting and conditioning. |
+| Pick by integer weight | [Buckets](src/Buckets.antt) counts the tickets selecting each index. [Shards](examples/src/Shards.antt) connects a local lookup to a flat one. |
 | Model a program consuming random words | [Rand](src/Rand.antt) counts threshold draws and finite tapes. [Draw](examples/src/Draw.antt) covers early return and a saturated cutoff. |
 | Change the order of draws | [Decisions](src/Decisions.antt) relates adaptive consumption of fresh coordinates to eager draws. [Deferred](examples/src/Deferred.antt) supplies a client. |
 | Connect an implementation to a matrix | [Finite](src/Finite.antt) defines sums, sampler duality, independent products and composition. [Uniform](src/Uniform.antt) counts tapes. [Boolean](src/Boolean.antt) supplies a two-state space. |
 | Verify a schedule | [Markov](src/Markov.antt) derives stationarity from row totals and detailed balance, then composes stationary steps in order. |
 | Prove Metropolis and exchange laws | [Metropolis](src/Metropolis.antt) handles involutions and bounded acceptance counts. See the [example](examples/src/Metropolis.antt). |
+
+## One ticket across shards
+
+For weights `[1, 4] ++ [2, 0, 1]`, the second shard starts at global
+ticket 5 and global index 2. Global ticket 7 becomes local ticket 2.
+The first cumulative weight strictly above 2 is 3, so the local index
+is 2 and the global index is 4. The zero weight gets no tickets.
+
+Prove `Selected` against the original weights. Then `exact_mass` pairs
+the tickets selecting index i with the integers below its weight. With
+a positive total and a uniform ticket this gives its exact probability.
+`shard_agrees` proves equality of the selected indices for each ticket
+in the shard, assuming preserved order, identical integer weights and
+the same draw. A fresh local draw would require a different argument.
 
 ## Semantics and trust
 

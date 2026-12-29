@@ -1,0 +1,104 @@
+from Prim.Native.Nat use zero, suc, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.Bool use eqb, eqb-eq-true_iff
+from native.Fin use Fin, is_lt, mk, val_path
+from native.List use get_or, get_or-append, get_or-append_right, length, length-append
+from std.Bool use So, So-prop
+from std.Equiv use iso_to_equiv, ◌≃◌
+from std.HLevel use Σ_prop_path
+from std.List use List, ◌++◌
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
+from std.Path use ap, refl, ◌≡◌
+
+-- The boundary before index i. Empty buckets have coincident boundaries.
+abbrev pub prefix : List ℕ → ℕ → ℕ
+prefix ws zero = 0
+prefix ws (suc i) = prefix ws i + get_or ws i 0
+
+pub step : (ws : List ℕ) (i : ℕ) → prefix ws (i + 1) ≡ prefix ws i + get_or ws i 0
+step ws i =
+  let next : i + 1 ≡ suc i = omega in
+  ap (prefix ws) next
+
+pub mono : (ws : List ℕ) (i j : ℕ) → i ≤ j → prefix ws i ≤ prefix ws j
+mono ws i zero le = grind
+mono ws i (suc j) le =
+  let cases : (i ≤ j) ⊎ (i ≡ suc j) = omega in
+  elim cases [
+    inl smaller ↦ omega (mono ws i j smaller)
+  | inr equal ↦ rw equal omega
+  ]
+
+abbrev pub Owns : List ℕ → ℕ → ℕ → Type 0
+Owns ws i t = (prefix ws i ≤ t) × (t < prefix ws (i + 1))
+
+-- This names the original weights only. No search state or cuts remain.
+abbrev pub Selected : List ℕ → ℕ → ℕ → Type 0
+Selected ws t out = (out ≤ length ws)
+  × ((out < length ws) ↔ (t < prefix ws (length ws)))
+  × ((i : ℕ) → i < length ws → (out ≡ i) ↔ Owns ws i t)
+
+-- For any picker satisfying the executable contract, subtracting the left
+-- endpoint bijects its actual fibre with one ticket per unit of weight.
+abbrev pub Tickets : List ℕ → Type 0
+Tickets ws = Fin (prefix ws (length ws))
+
+pub exact_mass : (ws : List ℕ) (pick : Tickets ws → ℕ)
+    → ((t : Tickets ws) → Selected ws t.val (pick t))
+    → (i : ℕ) → i < length ws
+    → ((t : Tickets ws) × So (eqb (pick t) i)) ≃ Fin (get_or ws i 0)
+exact_mass ws pick correct i valid =
+  let left = prefix ws i in
+  let cut = step ws i in
+  let room = mono ws (i + 1) (length ws) omega in
+  iso_to_equiv record {
+    fun = λ p.
+      let t = p.0 in
+      let hit = ((correct t).2 i valid).0 ((eqb-eq-true_iff (pick t) i).0 p.1) in
+      mk (t.val - left) (omega (hit.0, hit.1));
+    inv = λ j.
+      let t : Tickets ws = mk (left + j.val) (omega (is_lt j)) in
+      (t, (eqb-eq-true_iff (pick t) i).1
+        (((correct t).2 i valid).1 (omega, omega (is_lt j))));
+    rinv = λ j. val_path omega;
+    linv = λ p.
+      let t = p.0 in
+      let hit = ((correct t).2 i valid).0 ((eqb-eq-true_iff (pick t) i).0 p.1) in
+      Σ_prop_path (λ x. So-prop (eqb (pick x) i)) (val_path (omega hit.0));
+  }
+
+-- Appending weights leaves all earlier boundaries intact.
+pub before_append : (xs ys : List ℕ) (i : ℕ) → i ≤ length xs
+    → prefix (xs ++ ys) i ≡ prefix xs i
+before_append xs ys zero bound = refl
+before_append xs ys (suc i) bound =
+    rw (before_append xs ys i omega, get_or-append xs ys 0 i bound) refl
+
+-- Boundaries inside the second part move by the first part's total mass.
+pub after_append : (xs ys : List ℕ) (i : ℕ)
+    → prefix (xs ++ ys) (length xs + i) ≡ prefix xs (length xs) + prefix ys i
+after_append xs ys zero =
+    let start : length xs + 0 ≡ length xs = omega in
+    rw start (omega (before_append xs ys (length xs) omega))
+after_append xs ys (suc i) =
+    let next : length xs + suc i ≡ suc (length xs + i) = omega in
+    let offset : length xs + i - length xs ≡ i = omega in
+    rw (next, after_append xs ys i, get_or-append_right xs ys 0 (length xs + i) omega, offset) omega
+
+-- Reuse the residual ticket locally. A flat lookup must select the same
+-- item, even when the shard contains zero weights.
+pub shard_agrees : (before shard after : List ℕ) (t local global : ℕ)
+    → t < prefix shard (length shard)
+    → Selected shard t local
+    → Selected (before ++ (shard ++ after)) (prefix before (length before) + t) global
+    → global ≡ length before + local
+shard_agrees before shard after t local global valid inner outer =
+    let inside = inner.1.1 valid in
+    let hit = (inner.2 local inside).0 refl in
+    let bound : length before + local < length (before ++ (shard ++ after)) =
+          omega (length-append before (shard ++ after), length-append shard after) in
+    let lo = after_append before (shard ++ after) local in
+    let hi = after_append before (shard ++ after) (local + 1) in
+    let left = before_append shard after local omega in
+    let right = before_append shard after (local + 1) omega in
+    (outer.2 (length before + local) bound).1
+      (omega (lo, left, hit.0), grind only (hi, right, hit.1))
