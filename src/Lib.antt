@@ -1,4 +1,5 @@
 pub mod Boolean
+pub mod Buckets
 pub mod Decisions
 pub mod Distribution
 pub mod Finite
