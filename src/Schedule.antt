@@ -1,0 +1,131 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Probability.Finite use Commute
+from Probability.Uniform use Tape, tapes, words, words_comm, words_congr
+from native.Decide use repeat, repeat-suc, repeat-zero
+from native.List use length
+from std.Bool use Bool, cond
+from std.List use [], foldl, ◌∷◌
+from std.Path use ap, refl, ◌∙◌, ◌≡◌
+
+-- Each dispatch spends one tick from a nonempty quota. The policy sees
+-- both states and remaining quotas, never the next word on the shared tape.
+pub data Turn : ℕ → ℕ → Type 0 where
+  done : Turn zero zero
+  left : {m n : ℕ} → Turn (suc m) n
+  right : {m n : ℕ} → Turn m (suc n)
+
+abbrev pub Policy : Type 0 → Type 0 → Type 0
+Policy A B = (m n : ℕ) → A → B → Turn m n
+
+abbrev pub prefer : {A B : Type 0} → (ℕ → ℕ → A → B → Bool) → Policy A B
+prefer pick zero zero a b = done
+prefer pick (suc m) zero a b = left
+prefer pick zero (suc n) a b = right
+prefer pick (suc m) (suc n) a b = cond (pick (suc m) (suc n) a b) left right
+
+abbrev pub dispatch : {A B : Type 0}
+    → (A → ℕ → A)
+    → (B → ℕ → B)
+    → (ℕ → ℕ → A → B → A × B)
+    → (m n : ℕ) → A
+    → B
+    → ℕ
+    → Turn m n
+    → A × B
+dispatch f g more m n a b x done = (a, b)
+dispatch f g more (suc m) n a b x left = more m n (f a x) b
+dispatch f g more m (suc n) a b x right = more m n a (g b x)
+
+abbrev pub interleave :
+    {A B : Type 0} → Policy A B → (A → ℕ → A) → (B → ℕ → B) → Tape → ℕ → ℕ → A → B → A × B
+interleave p f g [] m n a b = (a, b)
+interleave p f g (x ∷ xs) m n a b = dispatch f g (interleave p f g xs) m n a b x (p m n a b)
+
+-- Move one independent draw past a whole tape. Useful even for unequal
+-- alphabets, e.g. a threshold word and an array of binary site signs.
+pub word_tapes : (d e m : ℕ) → Commute (words d) (tapes e m)
+word_tapes d e zero h = refl
+word_tapes d e (suc m) h =
+    words_comm d e (λ x y. tapes e m λ xs. h x (y ∷ xs))
+    ∙ words_congr e (λ y. words d λ x. tapes e m λ xs. h x (y ∷ xs))
+        (λ y. tapes e m λ xs. words d λ x. h x (y ∷ xs)) λ y. word_tapes d e m λ x xs. h x (y ∷ xs)
+
+mod _ {A B : Type 0} (p : Policy A B) (f : A → ℕ → A) (g : B → ℕ → B) (d : ℕ)
+    (score : A × B → ℕ) where
+  abbrev serial : ℕ → ℕ → A → B → ℕ
+  serial m n a b = tapes d m λ xs. tapes d n λ ys. score (foldl f a xs, foldl g b ys)
+
+  abbrev law : ℕ → Type 0
+  law k =
+      (m n : ℕ) (a : A) (b : B)
+      → k ≡ m + n
+      → tapes d k (λ t. score (interleave p f g t m n a b)) ≡ serial m n a b
+
+  advance : (k : ℕ)
+      → law k
+      → (m n : ℕ) (a : A) (b : B) → suc k ≡ m + n
+      → (t : Turn m n)
+      → words d (λ x. tapes d k λ xs. score (dispatch f g (interleave p f g xs) m n a b x t))
+        ≡ serial m n a b
+  advance k ih zero zero a b h done = absurd omega
+  advance k ih (suc m) n a b h left =
+      words_congr d (λ x. tapes d k λ xs. score (interleave p f g xs m n (f a x) b))
+        (λ x. serial m n (f a x) b) λ x. ih m n (f a x) b omega
+  advance k ih m (suc n) a b h right =
+      words_congr d (λ x. tapes d k λ xs. score (interleave p f g xs m n a (g b x)))
+        (λ x. serial m n a (g b x)) (λ x. ih m n a (g b x) omega)
+      ∙ word_tapes d d m λ x xs. tapes d n λ ys. score (foldl f a xs, foldl g (g b x) ys)
+
+  exact : (k : ℕ) → law k
+  exact zero zero zero a b h = refl
+  exact zero (suc m) n a b h = absurd omega
+  exact zero zero (suc n) a b h = absurd omega
+  exact (suc k) m n a b h = advance k (exact k) m n a b h (p m n a b)
+
+  -- For positive d both sides have denominator d^(m+n). This compares
+  -- arbitrary joint observations, including events involving both replicas.
+  pub joint : (m n : ℕ) (a : A) (b : B)
+      → tapes d (m + n) (λ t. score (interleave p f g t m n a b))
+        ≡ tapes d m λ xs. tapes d n λ ys. score (foldl f a xs, foldl g b ys)
+  joint m n a b = exact (m + n) m n a b refl
+
+-- With a private generator in each lane state, dispatch ticks need no
+-- payload. No uniformity, distinctness or independence of seeds is required.
+abbrev pub private_step : {A : Type 0} → (A → A) → A → ℕ → A
+private_step f a x = f a
+
+repeat_first : {A : Type 0} (f : A → A) (m : ℕ) (a : A) → repeat f m (f a) ≡ repeat f (suc m) a
+repeat_first f zero a = rw (repeat-suc f zero a, repeat-zero f a, repeat-zero f (f a)) refl
+repeat_first f (suc m) a =
+    rw (repeat-suc f m (f a), repeat-suc f (suc m) a) (ap f (repeat_first f m a))
+
+mod _ {A B : Type 0} (p : Policy A B) (f : A → A) (g : B → B) where
+  abbrev replay : Tape → Type 0
+  replay xs =
+      (m n : ℕ) (a : A) (b : B)
+      → length xs ≡ m + n
+      → interleave p (private_step f) (private_step g) xs m n a b ≡ (repeat f m a, repeat g n b)
+
+  tick : (xs : Tape)
+      → replay xs
+      → (x m n : ℕ) (a : A) (b : B) → suc (length xs) ≡ m + n
+      → (t : Turn m n)
+      → dispatch
+          (private_step f)
+          (private_step g)
+          (interleave p (private_step f) (private_step g) xs)
+          m n a b x t
+        ≡ (repeat f m a, repeat g n b)
+  tick xs ih x zero zero a b h done = absurd omega
+  tick xs ih x (suc m) n a b h left =
+      ih m n (f a) b omega ∙ ap (λ z. (z, repeat g n b)) (repeat_first f m a)
+  tick xs ih x m (suc n) a b h right =
+      ih m n a (g b) omega ∙ ap (λ z. (repeat f m a, z)) (repeat_first g n b)
+
+  pub pathwise : (ticks : Tape) (m n : ℕ) (a : A) (b : B)
+      → length ticks ≡ m + n
+      → interleave p (private_step f) (private_step g) ticks m n a b ≡ (repeat f m a, repeat g n b)
+  pathwise [] zero zero a b h = rw (repeat-zero f a, repeat-zero g b) refl
+  pathwise [] (suc m) n a b h = absurd omega
+  pathwise [] zero (suc n) a b h = absurd omega
+  pathwise (x ∷ xs) m n a b h = tick xs (pathwise xs) x m n a b h (p m n a b)

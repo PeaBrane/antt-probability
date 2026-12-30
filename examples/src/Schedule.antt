@@ -1,0 +1,65 @@
+from Prim.Native.Nat use ℕ, ◌+◌
+from Probability.Schedule use Policy, interleave, joint, pathwise, prefer, private_step
+from Probability.Uniform use Tape, tapes
+from native.Bool use ltb
+from native.Decide use repeat
+from native.List use length
+from std.Bool use Bool, cond, false, not, true
+from std.List use [], foldl, ◌∷◌
+from std.Path use refl, ◌≡◌
+
+-- Two replicas of one spin in a fixed positive field. As in Peapods,
+-- consume a word even when acceptance is certain. Here the unfavorable
+-- move has probability 1/2. For an alphabet of size d use d = 2 * half.
+abbrev pub attempt : ℕ → Bool → ℕ → Bool
+attempt half spin x = cond (ltb x (cond spin half (half + half))) (not spin) spin
+
+-- While both replicas have work, prefer the first when its spin is up.
+-- Its first rejection thus leaves it at the front of the queue.
+abbrev pub adaptive : Policy Bool Bool
+adaptive = prefer λ m n a b. a
+
+pub same_law : (half m n : ℕ) (a b : Bool) (score : Bool × Bool → ℕ)
+    → tapes
+        (half + half)
+        (m + n)
+        (λ t. score (interleave adaptive (attempt half) (attempt half) t m n a b))
+      ≡ tapes (half + half) m λ xs.
+        tapes (half + half) n λ ys. score (foldl (attempt half) a xs, foldl (attempt half) b ys)
+same_law half m n a b score =
+    joint adaptive (attempt half) (attempt half) (half + half) score m n a b
+
+abbrev pub both_up : Bool × Bool → ℕ
+both_up z = cond z.0 (cond z.1 1 0) 0
+
+-- Each replica is up on 3 of 4 two-word sequences. Enumerate the
+-- interleaved machine itself to check the joint count is 3 * 3.
+pub scheduled_count :
+    tapes 2 4 (λ t. both_up (interleave adaptive (attempt 1) (attempt 1) t 2 2 true true)) ≡ 9
+scheduled_count = refl
+
+-- The same flat tape can produce different outputs with contiguous
+-- assignment and adaptive assignment, despite the identical joint law.
+pub different_replays :
+    (interleave adaptive (attempt 1) (attempt 1) [ 0, 0, 1, 0 ] 2 2 true true ≡ (true, true))
+    × ◌≡◌ {A = Bool × Bool}
+        (foldl (attempt 1) true [ 0, 0 ], foldl (attempt 1) true [ 1, 0 ])
+        (true, false)
+different_replays = (refl, refl)
+
+-- Peapods' private-generator layout. The generator and spin move together,
+-- and the equality preserves the full generator state after the attempts.
+mod _ {G : Type 0} (next : G → ℕ × G) where
+  abbrev pub local_step : Bool × G → Bool × G
+  local_step s = (attempt 2305843009213693952 s.0 (next s.1).0, (next s.1).1)
+
+  pub same_seeds : (ticks : Tape) (m n : ℕ) (a b : Bool × G)
+      → length ticks ≡ m + n
+      → interleave
+          (prefer λ m n a b. a.0)
+          (private_step local_step)
+          (private_step local_step)
+          ticks m n a b
+        ≡ (repeat local_step m a, repeat local_step n b)
+  same_seeds ticks m n a b h =
+      pathwise (prefer λ m n a b. a.0) local_step local_step ticks m n a b h

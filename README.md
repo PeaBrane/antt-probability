@@ -33,7 +33,7 @@ ln -s upstream/antt antt
 ```
 
 The script checks the library with a cold proof cache, checks the examples
-as a separate project, then requires four wrong claims to fail at their
+as a separate project, then requires seven wrong claims to fail at their
 named proofs and rechecks the restored client. Set `ANTT` to the absolute path of an existing checker to
 reuse it. Run `./antt-probability/check.sh --mathlib` to also check the
 optional [rational probability adapter](mathlib/src/Lib.antt).
@@ -81,10 +81,31 @@ for a multi-temperature cycle.
 | Build exact distributions | [Distribution](src/Distribution.antt) has point masses, uniform draws, weighted coins, map, bind, products, likelihood reweighting and conditioning. |
 | Pick by integer weight | [Buckets](src/Buckets.antt) counts the tickets selecting each index. [Shards](examples/src/Shards.antt) connects a local lookup to a flat one. |
 | Model a program consuming random words | [Rand](src/Rand.antt) counts threshold draws and finite tapes. [Draw](examples/src/Draw.antt) covers early return and a saturated cutoff. |
+| Compare two approximations | [Coupling](src/Coupling.antt) counts shared words on which two decisions differ and bounds the effect of adaptive steps. |
+| Interleave two independent lanes | [Schedule](src/Schedule.antt) handles private deterministic streams and a shared uniform tape. |
 | Change the order of draws | [Decisions](src/Decisions.antt) relates adaptive consumption of fresh coordinates to eager draws. [Deferred](examples/src/Deferred.antt) supplies a client. |
 | Connect an implementation to a matrix | [Finite](src/Finite.antt) defines sums, sampler duality, independent products and composition. [Uniform](src/Uniform.antt) counts tapes. [Boolean](src/Boolean.antt) supplies a two-state space. |
 | Verify a schedule | [Markov](src/Markov.antt) derives stationarity from row totals and detailed balance, then composes stationary steps in order. |
 | Prove Metropolis and exchange laws | [Metropolis](src/Metropolis.antt) handles involutions and bounded acceptance counts. See the [example](examples/src/Metropolis.antt). |
+
+## Replay, equal laws and approximate laws
+
+[Two replicas](examples/src/Schedule.antt) can run in either order.
+With fixed quotas and private deterministic generators, interleaving
+preserves both final states, including generator states. With a shared
+tape of independent uniform words, a policy that sees current states
+and quotas before each draw preserves the joint law. It can change the
+outcome for a fixed tape. The example gives a four-word counterexample.
+
+[Two spin tables](examples/src/Coupling.antt) differ by one ticket out of
+eight. Among 64 two-step tapes, 49 agree at every decision. The two final
+up counts are 40 and 48. The gap is eight even though fifteen histories
+diverge at some point. For the same initial state and update, if the
+**effective** cutoff gap is at most k at every state, `adaptive_event`
+bounds the final event-count gap by dⁿ − max(d − k, 0)ⁿ. Divide by dⁿ for
+the probability bound on fresh independent uniform draws. `clip_gap`
+lets callers use a raw gap bound. These finite-horizon results imply
+neither equilibrium nor a distribution for a concrete generator.
 
 ## One ticket across shards
 

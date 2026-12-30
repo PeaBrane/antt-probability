@@ -1,6 +1,8 @@
 pub mod Coin
+pub mod Coupling
 pub mod Deferred
 pub mod Draw
 pub mod Metropolis
+pub mod Schedule
 pub mod Shards
 pub mod Walk

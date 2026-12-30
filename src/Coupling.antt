@@ -1,0 +1,160 @@
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Probability.Distribution use Dist, count, count_complement, indicator, uniform
+from Probability.Finite use Linear, Sum
+from Probability.Rand use sample, tape, threshold_count
+from Probability.Uniform use Tape, power
+from native.Bool use ltb
+from native.Nat use le_trans, mul-le-mul_left
+from std.Bool use Bool, cond, false, true, xor
+from std.List use [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+abbrev pub gap : ℕ → ℕ → ℕ
+gap a b = (a - b) + (b - a)
+
+-- An additive sum of natural scores is monotone. The slack is itself a score.
+pub sum_le : {A : Type 0} (s : Sum A) → Linear s → (f g : A → ℕ) → ((x : A) → f x ≤ g x) → s f ≤ s g
+sum_le s lin f g h =
+    let rest : _ → ℕ = λ x. g x - f x in
+    let e = sym (lin.1 f rest) ∙ lin.0 (λ x. f x + rest x) g λ x. omega (h x) in omega e
+
+-- A shared source can drive two arbitrary simulations. On the exceptional
+-- inputs only the maximum score difference matters.
+pub score_gap : {A : Type 0} {d : ℕ} (p : Dist A d) (bad : A → Bool) (c : ℕ) (f g : A → ℕ)
+    → ((x : A) → bad x ≡ false → f x ≡ g x)
+    → ((x : A) → gap (f x) (g x) ≤ c)
+    → gap (p.sum f) (p.sum g) ≤ c * count p bad
+score_gap p bad c f g same bound =
+    let cost : _ → ℕ = λ x. c * indicator bad x in
+    let local : (x : _) → (f x ≤ g x + cost x) × (g x ≤ f x + cost x) =
+      λ x. grind_qf (same x, bound x) in
+    let left = sum_le p.sum p.linear f (λ x. g x + cost x) λ x. (local x).0 in
+    let right = sum_le p.sum p.linear g (λ x. f x + cost x) λ x. (local x).1 in
+    omega (left, right, p.linear.1 g cost, p.linear.1 f cost, p.linear.2 c (indicator bad))
+
+pub event_gap : {A : Type 0} {d : ℕ} (p : Dist A d) (f g : A → Bool)
+    → gap (count p f) (count p g) ≤ count p λ x. xor (f x) (g x)
+unfolding xor
+event_gap p f g =
+    let h =
+      score_gap p (λ x. xor (f x) (g x)) 1 (indicator f) (indicator g) (λ x e. grind_qf)
+        λ x. grind_qf in
+    omega h
+
+-- Nested acceptance sets attain the event bound. Out-of-range cutoffs
+-- saturate, so the distance uses their effective counts.
+pub threshold_disagreement : (d a b : ℕ) (pos : 0 < d)
+    → count (uniform d pos) (λ i. xor (ltb i a) (ltb i b)) ≡ gap (a - (a - d)) (b - (b - d))
+unfolding xor
+threshold_disagreement d a b pos =
+    let p = uniform d pos in
+    let f = indicator λ i. ltb i a in
+    let g = indicator λ i. ltb i b in
+    let diff = indicator λ i. xor (ltb i a) (ltb i b) in
+    let left = threshold_count a d pos in
+    let right = threshold_count b d pos in
+    let cases : (a ≤ b) ⊎ (b ≤ a) = omega in
+    elim cases [
+      | inl ab ↦
+          let e = sym (p.linear.1 f diff) ∙ p.linear.0 (λ i. f i + diff i) g λ i. grind_qf in
+          omega (left, right, e)
+      | inr ba ↦
+          let e = sym (p.linear.1 g diff) ∙ p.linear.0 (λ i. g i + diff i) f λ i. grind_qf in
+          omega (left, right, e)
+    ]
+
+pub threshold_gap : (d a b : ℕ) (pos : 0 < d)
+    → a ≤ d
+    → b ≤ d
+    → count (uniform d pos) (λ i. xor (ltb i a) (ltb i b)) ≡ gap a b
+threshold_gap d a b pos ha hb = threshold_disagreement d a b pos ∙ omega
+
+-- Both runs start at the same state. Cutoffs may change after every
+-- accepted or rejected update. The state can include a schedule position.
+abbrev pub run : {S : Type 0} → (S → Bool → S) → (S → ℕ) → S → Tape → S
+run update a s [] = s
+run update a s (i ∷ xs) = run update a (update s (ltb i (a s))) xs
+
+abbrev pub agree : {S : Type 0} → (S → Bool → S) → (S → ℕ) → (S → ℕ) → S → Tape → Bool
+agree update a b s [] = true
+agree update a b s (i ∷ xs) =
+    cond (xor (ltb i (a s)) (ltb i (b s))) false (agree update a b (update s (ltb i (a s))) xs)
+
+pub run_agree : {S : Type 0} (update : S → Bool → S) (a b : S → ℕ) (s : S) (xs : Tape)
+    → agree update a b s xs ≡ true
+    → run update a s xs ≡ run update b s xs
+unfolding xor
+run_agree update a b s [] ok = refl
+run_agree update a b s (i ∷ xs) ok =
+    let e : ltb i (a s) ≡ ltb i (b s) = grind_qf in
+    rw (← e) (run_agree update a b (update s (ltb i (a s))) xs grind_qf)
+
+-- The effective count clips each threshold to the word alphabet.
+abbrev pub effective_gap : ℕ → ℕ → ℕ → ℕ
+effective_gap d a b = gap (a - (a - d)) (b - (b - d))
+
+pub clip_gap : (d a b : ℕ) → effective_gap d a b ≤ gap a b
+clip_gap d a b = omega
+
+-- Each common prefix has at least d - k agreeing next tickets. The
+-- decisions need not be independent, only the underlying uniform words.
+pub agreement_count : {S : Type 0} (d n k : ℕ) (pos : 0 < d) (update : S → Bool → S) (a b : S → ℕ)
+    → ((s : S) → effective_gap d (a s) (b s) ≤ k)
+    → (s : S) → power (d - k) n ≤ count (tape d n pos) (agree update a b s)
+agreement_count d zero k pos update a b close s = omega
+agreement_count d (suc n) k pos update a b close s =
+    let p = uniform d pos in
+    let conflict : ℕ → Bool = λ i. xor (ltb i (a s)) (ltb i (b s)) in
+    let ok = indicator λ i. cond (conflict i) false true in
+    let enough : d - k ≤ p.sum ok =
+      omega (count_complement p conflict, threshold_disagreement d (a s) (b s) pos, close s) in
+    let tails : ℕ → ℕ = λ i. count (tape d n pos) λ xs. agree update a b s (i ∷ xs) in
+    let lower = power (d - k) n in
+    let ih = agreement_count d n k pos update a b close in
+    le_trans (mul-le-mul_left lower enough) (
+      rw (← p.linear.2 lower ok) (
+        sum_le p.sum p.linear (λ i. lower * ok i) tails
+          λ i.
+            branch (conflict i) (agree update a b (update s (ltb i (a s))))
+              (ih (update s (ltb i (a s))))))
+  where
+    branch : (bad : Bool) (rest : Tape → Bool)
+        → power (d - k) n ≤ count (tape d n pos) rest
+        → power (d - k) n * cond (cond bad false true) 1 0
+          ≤ count (tape d n pos) λ xs. cond bad false (rest xs)
+    branch true rest h = omega
+    branch false rest h = omega
+
+-- Divide both sides by d^n to obtain a bound for expectations. This
+-- comparison of two finite runs assumes no stationary distribution.
+pub adaptive_score : {S : Type 0} (d n k : ℕ) (pos : 0 < d) (update : S → Bool → S) (a b : S → ℕ)
+    → ((s : S) → effective_gap d (a s) (b s) ≤ k)
+    → (s : S) (score : S → ℕ) (c : ℕ) → ((t : S) → score t ≤ c)
+    → gap
+        ((sample d n pos (run update a s)).sum score)
+        ((sample d n pos (run update b s)).sum score)
+      ≤ c * (power d n - power (d - k) n)
+adaptive_score d n k pos update a b close s score c cap =
+    let p = tape d n pos in
+    let ok = agree update a b s in
+    let bad : Tape → Bool = λ xs. cond (ok xs) false true in
+    let bound : count p bad ≤ power d n - power (d - k) n =
+      omega (agreement_count d n k pos update a b close s, count_complement p ok) in
+    let f = run update a s in
+    let g = run update b s in
+    le_trans
+      (score_gap p bad c (λ xs. score (f xs)) (λ xs. score (g xs))
+        (λ xs h. ap score (run_agree update a b s xs grind_qf))
+        λ xs. omega (cap (f xs), cap (g xs)))
+      (mul-le-mul_left c bound)
+
+pub adaptive_event : {S : Type 0} (d n k : ℕ) (pos : 0 < d) (update : S → Bool → S) (a b : S → ℕ)
+    → ((s : S) → effective_gap d (a s) (b s) ≤ k)
+    → (s : S) (event : S → Bool)
+    → gap
+        (count (sample d n pos (run update a s)) event)
+        (count (sample d n pos (run update b s)) event)
+      ≤ power d n - power (d - k) n
+adaptive_event d n k pos update a b close s event =
+    omega (adaptive_score d n k pos update a b close s (indicator event) 1 λ x. grind_qf)

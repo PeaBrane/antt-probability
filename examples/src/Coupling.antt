@@ -1,0 +1,55 @@
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌
+from Probability.Coupling use adaptive_event, agree, effective_gap, gap, run, threshold_gap
+from Probability.Distribution use count, uniform
+from Probability.Rand use sample, tape
+from Probability.Uniform use power
+from native.Bool use ltb
+from std.Bool use Bool, cond, false, not, true, xor
+from std.Path use refl, ◌≡◌
+
+-- Heat-bath update at a single spin with a fixed field. The target
+-- probability of up is 5/8. A coarser table changes it to 6/8.
+abbrev pub flip : Bool → Bool → Bool
+flip spin accepted = cond accepted (not spin) spin
+
+abbrev pub target : Bool → ℕ
+target spin = cond spin 3 5
+
+abbrev pub coarse : Bool → ℕ
+coarse spin = cond spin 2 6
+
+pub one_ticket : (spin : Bool) → effective_gap 8 (target spin) (coarse spin) ≤ 1
+one_ticket false = omega
+one_ticket true = omega
+
+-- Both tables always flip, even though their raw thresholds differ by 92.
+pub saturated : (n : ℕ) (initial : Bool)
+    → gap
+        (count (sample 8 n omega (run flip (λ _. 8) initial)) λ up. up)
+        (count (sample 8 n omega (run flip (λ _. 100) initial)) λ up. up)
+      ≤ power 8 n - power 8 n
+saturated n initial =
+    adaptive_event 8 n 0 omega flip (λ _. 8) (λ _. 100) (λ _. omega) initial λ up. up
+
+pub down_disagreement :
+    count (uniform 8 omega) (λ i. xor (ltb i (target true)) (ltb i (coarse true))) ≡ 1
+down_disagreement = threshold_gap 8 3 2 omega omega omega
+
+pub final_spin : (n : ℕ) (initial : Bool)
+    → gap
+        (count (sample 8 n omega (run flip target initial)) λ up. up)
+        (count (sample 8 n omega (run flip coarse initial)) λ up. up)
+      ≤ power 8 n - power 7 n
+final_spin n initial = adaptive_event 8 n 1 omega flip target coarse one_ticket initial λ up. up
+
+-- Check the coupling and both marginals independently. 15 of 64 tapes
+-- disagree at least once, while the final up counts differ by only 8.
+pub same_history : count (tape 8 2 omega) (agree flip target coarse false) ≡ 49
+unfolding xor
+same_history = refl
+
+pub target_up : count (sample 8 2 omega (run flip target false)) (λ up. up) ≡ 40
+target_up = refl
+
+pub coarse_up : count (sample 8 2 omega (run flip coarse false)) (λ up. up) ≡ 48
+coarse_up = refl
